@@ -1,9 +1,8 @@
-import { and, eq, inArray, lte } from 'drizzle-orm'
+import { and, eq, lte } from 'drizzle-orm'
 import { db } from '../db/index.js'
 import {
   bookingRequests,
   customerProfiles,
-  invoices,
   payments,
   profiles,
   rentalEvents,
@@ -15,6 +14,7 @@ import { addMonths, dateInBillingTz, daysBetween, maxDate, nextBoundaryOnOrAfter
 import { getCancelNoticeDays, getMaxPauseDays, getSwapEligibleDays } from './appSettings.js'
 import { logAudit } from './audit.js'
 import { trackAnalyticsEvent } from './analyticsEvents.js'
+import { voidOpenInvoicesForRental } from './billing.js'
 import type { DbOrTx } from './audit.js'
 import { syncDealerActiveRentals } from './counters.js'
 import {
@@ -59,28 +59,6 @@ async function releaseVehicle(tx: DbOrTx, vehicleId: string): Promise<void> {
     .update(vehicles)
     .set({ status: 'available' })
     .where(and(eq(vehicles.id, vehicleId), eq(vehicles.status, 'rented')))
-}
-
-/**
- * Voids unpaid invoices when a subscription ends. By default only `due`
- * (future/current period) invoices are voided — `overdue` invoices are real
- * receivables and must survive a return so the debt isn't silently erased
- * (re-audit F10). Cancellations may forgive everything explicitly.
- */
-async function voidOpenInvoices(
-  tx: DbOrTx,
-  rentalId: string,
-  opts: { includeOverdue: boolean } = { includeOverdue: false }
-): Promise<void> {
-  await tx
-    .update(invoices)
-    .set({ status: 'void' })
-    .where(
-      and(
-        eq(invoices.rentalId, rentalId),
-        inArray(invoices.status, opts.includeOverdue ? ['due', 'overdue'] : ['due'])
-      )
-    )
 }
 
 async function notifyDealerOwnerLocal(
@@ -332,7 +310,7 @@ export async function recordReturn(input: ReturnInput): Promise<LifecycleResult>
       .set({ status: nextStatus })
       .where(and(eq(vehicles.id, rental.vehicleId), eq(vehicles.status, 'rented')))
 
-    await voidOpenInvoices(tx, rental.id)
+    await voidOpenInvoicesForRental(tx, rental.id)
 
     if (releaseAmount > 0 && rental.depositRefundable) {
       await flagDepositReleaseForFinance(tx, rental.id, releaseAmount)
@@ -447,7 +425,7 @@ export async function cancelRental(input: CancelInput): Promise<LifecycleResult>
       await releaseVehicle(tx, rental.vehicleId)
       // Cancellation is an explicit act of ending the relationship: unpaid
       // invoices (incl. overdue) are voided; refunds handled separately.
-      await voidOpenInvoices(tx, rental.id, { includeOverdue: true })
+      await voidOpenInvoicesForRental(tx, rental.id, { includeOverdue: true })
       await tx
         .update(swapRequests)
         .set({ status: 'cancelled', resolvedAt: now })
@@ -634,7 +612,7 @@ export async function adminChangeRentalStatus(input: AdminStatusChangeInput): Pr
 
     if (input.toStatus === 'completed') {
       await releaseVehicle(tx, rental.vehicleId)
-      await voidOpenInvoices(tx, rental.id)
+      await voidOpenInvoicesForRental(tx, rental.id)
       await tx.insert(rentalEvents).values({
         rentalId: rental.id,
         type: 'return',

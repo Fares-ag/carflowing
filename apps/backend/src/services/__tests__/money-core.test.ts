@@ -20,6 +20,7 @@ import {
   voidOpenInvoicesForRental,
 } from '../billing.js'
 import { applyStoreCreditToInvoice, getCustomerCreditBalance } from '../referrals.js'
+import { adminChangeRentalStatus, cancelRental, recordReturn } from '../rentalLifecycle.js'
 import { applySkipCashOutcome, expireStaleSkipCashIntent } from '../paymentSettlement.js'
 import { reconcilePendingSkipCashPayments, resetReconcileCursor } from '../reconciliation.js'
 import { SkipCashStatus } from '../skipcash.js'
@@ -215,6 +216,51 @@ describe('money-core: store credit survives a void', () => {
     const [after] = await db.select().from(invoices).where(eq(invoices.id, invoice.id))
     expect(after.status).toBe('void')
     expect(Number(after.creditApplied)).toBe(0)
+  })
+
+  it('gives the credit back when the customer cancels a reserved booking', async () => {
+    const fixtures = await seedFixtures()
+    const { rental, invoice } = await invoiceWithCredit(fixtures, 500, 13500)
+    await db.update(rentals).set({ status: 'reserved' }).where(eq(rentals.id, rental.id))
+    expect(await getCustomerCreditBalance(fixtures.customer.id)).toBe(0)
+
+    const result = await cancelRental({
+      rentalId: rental.id,
+      actor: { id: fixtures.customer.id, role: 'customer' },
+    })
+
+    expect(result.status).toBe(200)
+    const [after] = await db.select().from(invoices).where(eq(invoices.id, invoice.id))
+    expect(after.status).toBe('void')
+    expect(await getCustomerCreditBalance(fixtures.customer.id)).toBe(500)
+  })
+
+  it('gives the credit back when the dealer takes the car back', async () => {
+    const fixtures = await seedFixtures()
+    const { rental } = await invoiceWithCredit(fixtures, 500, 13500)
+
+    const result = await recordReturn({
+      rentalId: rental.id,
+      dealerId: fixtures.dealer.dealerId,
+      actorId: fixtures.dealer.id,
+    })
+
+    expect(result.status).toBe(200)
+    expect(await getCustomerCreditBalance(fixtures.customer.id)).toBe(500)
+  })
+
+  it('gives the credit back when staff close the subscription', async () => {
+    const fixtures = await seedFixtures()
+    const { rental } = await invoiceWithCredit(fixtures, 500, 13500)
+
+    const result = await adminChangeRentalStatus({
+      rentalId: rental.id,
+      toStatus: 'completed',
+      actorId: fixtures.admin.id,
+    })
+
+    expect(result.status).toBe(200)
+    expect(await getCustomerCreditBalance(fixtures.customer.id)).toBe(500)
   })
 
   it('settles an invoice fully covered by credit instead of leaving a 0.01 residue', async () => {
