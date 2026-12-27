@@ -16,7 +16,7 @@ import { db } from '../db/index.js'
 import {
   mapBookingRequest,
   mapComplaint,
-  mapDealer,
+  mapDealerForCustomer,
   mapFavorite,
   mapInvoice,
   mapNotification,
@@ -347,7 +347,7 @@ customerRouter.get(
     const items = rows.map((r) => ({
       ...mapRental(r.rental),
       vehicle: r.vehicle ? mapVehicle(r.vehicle) : undefined,
-      dealer: r.dealer ? mapDealer(r.dealer) : undefined,
+      dealer: r.dealer ? mapDealerForCustomer(r.dealer) : undefined,
     }))
     res.json(paginated(items, Number(totalRow.value), page, pageSize))
   })

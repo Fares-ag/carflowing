@@ -56,6 +56,9 @@ export interface Dealer {
   createdAt: string
 }
 
+/** What a customer may see of a dealer. */
+export type DealerContact = Pick<Dealer, 'id' | 'name' | 'contactPhone' | 'address'>
+
 export type CustomerStatus = 'active' | 'suspended' | 'verified' | 'unverified'
 
 export interface CustomerProfile {

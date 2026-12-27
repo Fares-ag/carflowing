@@ -3,6 +3,7 @@ import type {
   BookingRequest,
   Complaint,
   Dealer,
+  DealerContact,
   Favorite,
   Invoice,
   Lead,
@@ -71,6 +72,16 @@ export function mapDealer(row: any): Dealer {
         ? iso(row.bankDetailsVerifiedAt ?? row.bank_details_verified_at)
         : undefined,
     createdAt: iso(row.createdAt ?? row.created_at),
+  }
+}
+
+/** The dealer as customers see it: who to call and where to go. Bank details, revenue and accounts stay inside. */
+export function mapDealerForCustomer(row: any): DealerContact {
+  return {
+    id: row.id,
+    name: row.name,
+    contactPhone: row.contactPhone ?? undefined,
+    address: row.address ?? undefined,
   }
 }
 
